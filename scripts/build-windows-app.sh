@@ -4,6 +4,10 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_ROOT="$PROJECT_ROOT/build"
 VERSION="$(cd "$PROJECT_ROOT" && node -p "require('./package.json').version")"
+# The packaged Electron comes from one place: the exact devDependency pin in
+# installer-windows/package.json. Dependabot and npm audit read that file, so a
+# second pin here would let the shipped runtime drift from the reviewed one.
+ELECTRON_VERSION="$(cd "$PROJECT_ROOT" && node -p "require('./installer-windows/package.json').devDependencies.electron")"
 ARCH="${1:-x64}"
 
 if command -v shasum >/dev/null 2>&1; then
@@ -20,6 +24,10 @@ fi
 if [[ "$ARCH" != "x64" && "$ARCH" != "arm64" ]]; then
   printf 'ERROR: Windows architecture must be x64 or arm64\n' >&2
   exit 2
+fi
+if [[ ! "$ELECTRON_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  printf 'ERROR: installer-windows/package.json must pin one exact Electron version, found "%s"\n' "$ELECTRON_VERSION" >&2
+  exit 1
 fi
 if [[ "${ROUTER_WINDOWS_REQUIRE_SIGNING:-0}" == "1" \
   && ( -z "${ROUTER_WINDOWS_SIGN_PFX:-}" || -z "${ROUTER_WINDOWS_SIGN_PASSWORD:-}" ) ]]; then
@@ -71,7 +79,7 @@ rm -rf "$BUILD_ROOT/windows/GrokRouter-win32-$ARCH"
   GrokRouter \
   --platform=win32 \
   --arch="$ARCH" \
-  --electron-version=40.10.6 \
+  --electron-version="$ELECTRON_VERSION" \
   --app-version="$VERSION" \
   --icon="$STAGE_ROOT/assets/AppIcon.ico" \
   --no-asar \
@@ -81,6 +89,11 @@ rm -rf "$BUILD_ROOT/windows/GrokRouter-win32-$ARCH"
 
 APP_ROOT="$BUILD_ROOT/windows/GrokRouter-win32-$ARCH"
 [[ -f "$APP_ROOT/GrokRouter.exe" ]]
+PACKAGED_ELECTRON_VERSION="$(tr -d '[:space:]' < "$APP_ROOT/version")"
+if [[ "$PACKAGED_ELECTRON_VERSION" != "$ELECTRON_VERSION" ]]; then
+  printf 'ERROR: packaged Electron %s does not match installer-windows/package.json %s\n' "$PACKAGED_ELECTRON_VERSION" "$ELECTRON_VERSION" >&2
+  exit 1
+fi
 if [[ -n "${ROUTER_WINDOWS_SIGN_PFX:-}" ]]; then
   if [[ -z "${ROUTER_WINDOWS_SIGN_PASSWORD:-}" ]]; then
     printf 'ERROR: ROUTER_WINDOWS_SIGN_PASSWORD is required with ROUTER_WINDOWS_SIGN_PFX\n' >&2
