@@ -860,9 +860,15 @@ ipcMain.handle("grokrouter:run", async (event, request) => {
   }
 });
 
-ipcMain.handle("grokrouter:copy-diagnostics", (event) => {
+ipcMain.handle("grokrouter:copy-diagnostics", async (event) => {
   if (!event.senderFrame.url.startsWith("file://") || !lastDiagnosticReport) return false;
-  clipboard.writeText(lastDiagnosticReport);
+  // Electron 44 made clipboard.writeText() return a Promise. Report success only
+  // after the write has finished, and report failure instead of rejecting.
+  try {
+    await clipboard.writeText(lastDiagnosticReport);
+  } catch {
+    return false;
+  }
   return true;
 });
 

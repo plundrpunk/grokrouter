@@ -13,6 +13,8 @@ const setup = await readFile(new URL("../scripts/build-windows-setup.ps1", impor
 const ciWorkflow = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 const rootPackage = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
 const windowsPackage = JSON.parse(await readFile(new URL("../installer-windows/package.json", import.meta.url), "utf8"));
+const windowsLock = JSON.parse(await readFile(new URL("../installer-windows/package-lock.json", import.meta.url), "utf8"));
+const releaseNotes = await readFile(new URL("../RELEASE_NOTES.md", import.meta.url), "utf8");
 
 test("Windows installer version matches the shared release version", () => {
   assert.equal(windowsPackage.version, rootPackage.version);
@@ -134,6 +136,37 @@ test("Windows packaging covers both official architectures", () => {
   assert.match(payloadBuild, /cp -R "\$PROJECT_ROOT\/skills\/\."/);
   assert.doesNotMatch(build, /require\('\$PROJECT_ROOT\/package\.json'\)/);
   assert.doesNotMatch(payloadBuild, /require\('\$PROJECT_ROOT\/package\.json'\)/);
+});
+
+test("Windows packaging takes its Electron version from installer-windows/package.json only", () => {
+  const electronVersion = windowsPackage.devDependencies.electron;
+  // One exact version: a range would let the packaged runtime differ from the reviewed one.
+  assert.match(electronVersion, /^\d+\.\d+\.\d+$/);
+  assert.equal(windowsLock.packages[""].devDependencies.electron, electronVersion);
+  assert.equal(windowsLock.packages["node_modules/electron"].version, electronVersion);
+
+  // The build script must read that pin and must not carry a second, literal one.
+  assert.match(build, /ELECTRON_VERSION="\$\(cd "\$PROJECT_ROOT" && node -p "require\('\.\/installer-windows\/package\.json'\)\.devDependencies\.electron"\)"/);
+  const versionFlags = build.match(/--electron-version=\S+/g) || [];
+  assert.deepEqual(versionFlags, ['--electron-version="$ELECTRON_VERSION"']);
+  assert.doesNotMatch(build, /electron-version=["']?\d/);
+  assert.match(build, /must pin one exact Electron version/);
+
+  // The build fails if the Electron inside the packaged folder is a different version.
+  assert.match(build, /PACKAGED_ELECTRON_VERSION="\$\(tr -d '\[:space:\]' < "\$APP_ROOT\/version"\)"/);
+  assert.match(build, /"\$PACKAGED_ELECTRON_VERSION" != "\$ELECTRON_VERSION"/);
+  assert.match(build, /packaged Electron %s does not match installer-windows\/package\.json %s/);
+
+  // Release notes must not claim a pin the packaging script does not apply.
+  assert.doesNotMatch(releaseNotes, /Windows packaging pins Electron/);
+});
+
+test("Windows clipboard copy waits for Electron's asynchronous clipboard API", () => {
+  assert.match(main, /ipcMain\.handle\("grokrouter:copy-diagnostics", async \(event\) =>/);
+  assert.match(main, /await clipboard\.writeText\(lastDiagnosticReport\)/);
+  assert.doesNotMatch(main, /clipboard\.(readText|readHTML|readImage|writeHTML|writeImage|availableFormats|readBuffer|writeBuffer)\(/);
+  assert.doesNotMatch(preload, /clipboard/);
+  assert.doesNotMatch(renderer, /require\(/);
 });
 
 test("Windows release mode fails closed without Authenticode credentials", () => {
